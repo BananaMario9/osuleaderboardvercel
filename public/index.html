@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leaderboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f5f2fa;--ink:#1e1733;--mute:#7b7292;--line:#e1dbee;--pink:#e5398a;--card:#fff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.5 "Bricolage Grotesque",system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:48px 20px 80px}
+header{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+h1{font-size:clamp(2rem,6vw,3.2rem);font-weight:800;letter-spacing:-.03em;margin:0;line-height:1}
+.tabs{display:flex;gap:4px;margin:28px 0 12px}
+button,input{font:inherit}
+.tab{border:0;background:none;padding:6px 12px;border-radius:99px;color:var(--mute);cursor:pointer}
+.tab[aria-pressed=true]{background:var(--ink);color:#fff}
+.row{display:grid;grid-template-columns:84px 44px 1fr auto;gap:14px;align-items:center;background:var(--card);border-radius:14px;padding:10px 16px 10px 14px;margin-bottom:8px}
+.rank{font-size:1.6rem;font-weight:800;letter-spacing:-.03em;color:var(--pink);font-variant-numeric:tabular-nums}
+.row img{width:44px;height:44px;border-radius:10px;object-fit:cover;background:var(--line)}
+.name{font-weight:600}.sub{color:var(--mute);font-size:.85rem}
+.pp{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+.tools{display:flex;gap:8px;margin:0 0 14px;flex-wrap:wrap}
+.tools input,.tools select{border:1px solid var(--line);border-radius:10px;padding:9px 12px;background:#fff;color:var(--ink)}
+.tools input{flex:1 1 200px}
+a.name{color:inherit;text-decoration:none;display:inline-block}
+a.name:hover{color:var(--pink);text-decoration:underline}
+.row .av{display:block;line-height:0}
+.empty,.err{padding:40px 0;color:var(--mute)}.err{color:#b3173f}
+.link{border:0;background:none;color:var(--mute);cursor:pointer;text-decoration:underline;padding:0}
+.rm{border:1px solid var(--line);background:none;border-radius:8px;color:#b3173f;cursor:pointer;padding:2px 10px;margin-left:10px}
+.admin{background:var(--card);border-radius:14px;padding:16px;margin:0 0 20px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.admin input{flex:1 1 200px;border:1px solid var(--line);border-radius:10px;padding:9px 12px;background:#fff;color:var(--ink)}
+.admin .go{border:0;background:var(--pink);color:#fff;border-radius:10px;padding:9px 18px;font-weight:600;cursor:pointer}
+.msg{flex-basis:100%;font-size:.9rem;color:var(--mute);margin:0}
+:focus-visible{outline:2px solid var(--pink);outline-offset:2px}
+[hidden]{display:none!important}
+@media(max-width:520px){.row{grid-template-columns:64px 40px 1fr}.pp{grid-column:3;text-align:left}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>osu! leaderboard</h1>
+    <button class="link" id="adminToggle">Admin</button>
+  </header>
+
+  <form class="admin" id="loginBox" hidden>
+    <input type="password" id="pw" placeholder="Admin password" autocomplete="current-password">
+    <button class="go">Log in</button>
+    <p class="msg" id="loginMsg"></p>
+  </form>
+
+  <form class="admin" id="addBox" hidden>
+    <input id="newName" placeholder="osu! username to add" autocomplete="off">
+    <button class="go">Add to list</button>
+    <button type="button" class="link" id="logout">Log out</button>
+    <p class="msg" id="addMsg"></p>
+  </form>
+
+  <div class="tabs" id="tabs"></div>
+  <div class="tools" id="tools" hidden>
+    <input type="search" id="q" placeholder="Search players" aria-label="Search players" autocomplete="off">
+    <select id="country" aria-label="Filter by country"><option value="">All countries</option></select>
+  </div>
+  <div id="list"></div>
+</main>
+
+<script>
+const MODES = { osu: 'osu!standard', taiko: 'taiko', fruits: 'catch', mania: 'mania' };
+let mode = 'osu', isAdmin = false;
+const $ = (id) => document.getElementById(id);
+const api = async (url, opts) => {
+  const r = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'Something went wrong');
+  return j;
+};
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+function renderTabs() {
+  $('tabs').replaceChildren(...Object.entries(MODES).map(([k, label]) => {
+    const b = el('button', 'tab', label);
+    b.setAttribute('aria-pressed', k === mode);
+    b.onclick = () => { mode = k; renderTabs(); load(); };
+    return b;
+  }));
+}
+
+let all = [];
+const flag = (c) => c.toUpperCase().replace(/./g, (ch) => String.fromCodePoint(127397 + ch.charCodeAt(0)));
+const regions = new Intl.DisplayNames(['en'], { type: 'region' });
+const countryName = (c) => { try { return regions.of(c) || c; } catch { return c; } };
+
+async function load() {
+  try {
+    const { players } = await api('/api/leaderboard?mode=' + mode);
+    all = players.map((p, i) => ({ ...p, place: i + 1 })); // place = position on this list, stays fixed while filtering
+    const sel = $('country'), cur = sel.value;
+    const codes = [...new Set(all.map((p) => p.country))].sort((x, y) => countryName(x).localeCompare(countryName(y)));
+    sel.replaceChildren(new Option('All countries', ''), ...codes.map((c) => new Option(flag(c) + ' ' + countryName(c), c)));
+    sel.value = codes.includes(cur) ? cur : '';
+    render();
+  } catch (e) { $('list').replaceChildren(el('div', 'err', e.message)); }
+}
+
+function render() {
+  const box = $('list');
+  $('tools').hidden = !all.length;
+  if (!all.length) {
+    box.replaceChildren(el('div', 'empty', isAdmin ? 'No players yet. Add a username above.' : 'No players on the list yet.'));
+    return;
+  }
+  const q = $('q').value.trim().toLowerCase(), c = $('country').value;
+  const rows = all.filter((p) => (!c || p.country === c) && p.username.toLowerCase().includes(q));
+  if (!rows.length) { box.replaceChildren(el('div', 'empty', 'No players match your search.')); return; }
+  box.replaceChildren(...rows.map((p) => {
+    const url = `https://osu.ppy.sh/users/${p.id}/${mode}`;
+    const link = (cls, child) => { const a = el('a', cls); a.href = url; a.target = '_blank'; a.rel = 'noopener'; a.append(child); return a; };
+    const row = el('div', 'row');
+    row.append(el('div', 'rank', '#' + p.place));
+    const img = el('img'); img.src = p.avatar; img.alt = ''; img.loading = 'lazy';
+    row.append(link('av', img));
+    const who = el('div');
+    who.append(link('name', document.createTextNode(flag(p.country) + ' ' + p.username)),
+      el('div', 'sub', p.globalRank ? 'Global #' + p.globalRank.toLocaleString() : 'Unranked'));
+    row.append(who);
+    const pp = el('div', 'pp', p.pp.toLocaleString() + 'pp');
+    if (isAdmin) {
+      const rm = el('button', 'rm', 'Remove');
+      rm.onclick = async () => { await api('/api/admin/players/' + p.id, { method: 'DELETE' }); load(); };
+      pp.append(rm);
+    }
+    row.append(pp);
+    return row;
+  }));
+}
+
+$('q').oninput = render;
+$('country').onchange = render;
+
+function setAdmin(v) {
+  isAdmin = v;
+  $('addBox').hidden = !v;
+  if (v) $('loginBox').hidden = true;
+  load();
+}
+
+$('adminToggle').onclick = () => { if (!isAdmin) { $('loginBox').hidden = !$('loginBox').hidden; $('pw').focus(); } };
+$('loginBox').onsubmit = async (e) => {
+  e.preventDefault();
+  try { await api('/api/admin/login', { method: 'POST', body: JSON.stringify({ password: $('pw').value }) }); $('pw').value = ''; $('loginMsg').textContent = ''; setAdmin(true); }
+  catch (err) { $('loginMsg').textContent = err.message; }
+};
+$('addBox').onsubmit = async (e) => {
+  e.preventDefault();
+  try { const r = await api('/api/admin/players', { method: 'POST', body: JSON.stringify({ username: $('newName').value }) }); $('newName').value = ''; $('addMsg').textContent = r.added + ' added.'; load(); }
+  catch (err) { $('addMsg').textContent = err.message; }
+};
+$('logout').onclick = async () => { await api('/api/admin/logout', { method: 'POST' }); setAdmin(false); };
+
+renderTabs();
+api('/api/admin/me').then((r) => setAdmin(r.admin)).catch(() => load());
+</script>
+</body>
+</html>
