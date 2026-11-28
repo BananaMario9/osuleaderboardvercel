@@ -120,4 +120,10 @@ app.delete('/api/admin/players/:id', requireAdmin, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+const fs = require('fs');
+const path = require('path');
+app.get('/', (req, res) => {
+  res.type('html').send(fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8'));
+});
+
 module.exports = app;
